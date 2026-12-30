@@ -45,3 +45,8 @@ Common findings:
   handler.
 - Component defined inside a component: move it to module level.
 - File over 600 lines: move a component, hook or helper into its own file.
+
+## YouTube
+
+- Video playback uses only `youtube-nocookie.com` embeds, built by `embedUrl` in `src/lib/youtube.ts`: the owner requires nocookie playback.
+- YouTube search runs in the server function in `src/lib/youtube.functions.ts` with the `YOUTUBE_API_KEY` secret: the key must never reach the browser.
