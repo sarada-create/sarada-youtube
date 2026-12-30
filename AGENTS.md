@@ -50,3 +50,5 @@ Common findings:
 
 - Video playback uses only `youtube-nocookie.com` embeds, built by `embedUrl` in `src/lib/youtube.ts`: the owner requires nocookie playback.
 - YouTube search runs in the server function in `src/lib/youtube.functions.ts` with the `YOUTUBE_API_KEY` secret: the key must never reach the browser.
+- The player iframe keeps `sandbox` with both `allow-scripts` and `allow-same-origin`: without `allow-same-origin` the YouTube player stays black. Oxlint's `iframe-missing-sandbox` flags this one line; leave it, the embed is cross-origin.
+- Shorts are filtered on the server by length (`isShort` in `src/lib/youtube.ts`): the search API has no Shorts flag.

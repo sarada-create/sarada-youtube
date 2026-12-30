@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 
-import type { SearchResult, VideoItem } from "./youtube";
+import { isShort, parseDuration, type SearchResult, type VideoItem } from "./youtube";
 
 const responseSchema = z.object({
   items: z
@@ -16,6 +16,12 @@ const responseSchema = z.object({
         }),
       }),
     )
+    .default([]),
+});
+
+const detailsSchema = z.object({
+  items: z
+    .array(z.object({ id: z.string(), contentDetails: z.object({ duration: z.string() }) }))
     .default([]),
 });
 
@@ -41,7 +47,7 @@ export const searchVideos = createServerFn({ method: "GET" })
       part: "snippet",
       type: "video",
       videoEmbeddable: "true",
-      maxResults: "24",
+      maxResults: "50",
       q: data.q,
       key,
     });
@@ -65,10 +71,35 @@ export const searchVideos = createServerFn({ method: "GET" })
       return { items: [], error: "failed" };
     }
 
+    // Search results carry no length, so look the lengths up to leave Shorts out.
+    const ids = parsed.data.items.flatMap((item) => (item.id.videoId ? [item.id.videoId] : []));
+    const lengths = new Map<string, number>();
+    if (ids.length > 0) {
+      const detailParams = new URLSearchParams({ part: "contentDetails", id: ids.join(","), key });
+      try {
+        const detailResponse = await fetch(
+          `https://www.googleapis.com/youtube/v3/videos?${detailParams.toString()}`,
+        );
+        const details = detailsSchema.safeParse(await detailResponse.json());
+        if (!detailResponse.ok || !details.success) {
+          console.error("YouTube video details failed", detailResponse.status);
+          return { items: [], error: "failed" };
+        }
+        for (const detail of details.data.items) {
+          lengths.set(detail.id, parseDuration(detail.contentDetails.duration));
+        }
+      } catch (error) {
+        console.error("YouTube video details request failed", error);
+        return { items: [], error: "failed" };
+      }
+    }
+
     const items: VideoItem[] = [];
     for (const item of parsed.data.items) {
       const id = item.id.videoId;
       if (!id) continue;
+      const seconds = lengths.get(id);
+      if (seconds === undefined || isShort(seconds)) continue;
       const thumbs = item.snippet.thumbnails;
       const thumbnail =
         thumbs["medium"]?.url ?? thumbs["high"]?.url ?? thumbs["default"]?.url ?? "";
@@ -78,6 +109,7 @@ export const searchVideos = createServerFn({ method: "GET" })
         channel: decodeEntities(item.snippet.channelTitle),
         thumbnail,
         publishedAt: item.snippet.publishedAt,
+        seconds,
       });
     }
     return { items };

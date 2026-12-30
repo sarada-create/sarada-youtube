@@ -1,12 +1,11 @@
-import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, type ErrorComponentProps } from "@tanstack/react-router";
 import { KeyRound, Search, TriangleAlert } from "lucide-react";
-import { Suspense, type FormEvent, type ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 
-import { Skeleton } from "@/components/ui/skeleton";
 import {
   embedUrl,
   extractVideoId,
+  formatDuration,
   isVideoId,
   type SearchError,
   type VideoItem,
@@ -27,26 +26,22 @@ const SUGGESTIONS = [
   "スポーツ",
 ];
 
-const searchOptions = (q: string) =>
-  queryOptions({
-    queryKey: ["youtube-search", q],
-    queryFn: () => searchVideos({ data: { q } }),
-    staleTime: 5 * 60 * 1000,
-  });
-
 export const Route = createFileRoute("/")({
   validateSearch: (search): { q?: string; v?: string } => {
     const q = search["q"];
     const v = search["v"];
+    // A YouTube link submitted as the search text plays that video instead of searching for it.
+    const linked = typeof q === "string" ? extractVideoId(q) : null;
+    if (linked) return { v: linked };
     return {
       ...(typeof q === "string" && q.trim() ? { q: q.trim().slice(0, 200) } : {}),
       ...(typeof v === "string" && v ? { v } : {}),
     };
   },
   loaderDeps: ({ search }) => ({ q: search.q }),
-  loader: async ({ context, deps }) => {
-    if (deps.q) await context.queryClient.ensureQueryData(searchOptions(deps.q));
-  },
+  // Loader data (not Query) so the server-rendered results are the ones the browser hydrates.
+  loader: ({ deps }) => (deps.q ? searchVideos({ data: { q: deps.q } }) : null),
+  staleTime: 5 * 60 * 1000,
   head: () => ({
     meta: [
       { title: "NoCookie Tube — 検索してそのまま観る" },
@@ -172,14 +167,13 @@ function Index() {
                 className="block aspect-video w-full"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                 referrerPolicy="strict-origin-when-cross-origin"
+                sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"
                 allowFullScreen
               />
             </div>
             <div className="px-3 pt-3 lg:px-0">
               {q ? (
-                <Suspense fallback={null}>
-                  <PlayingInfo q={q} id={playing} />
-                </Suspense>
+                <PlayingInfo id={playing} />
               ) : null}
               <p className="mt-3 inline-block rounded-full bg-secondary px-3 py-1.5 text-xs font-medium text-secondary-foreground">
                 youtube-nocookie.com で再生中
@@ -188,9 +182,7 @@ function Index() {
           </section>
           <aside className="min-w-0 px-3 lg:px-0">
             {q ? (
-              <Suspense fallback={<ResultsSkeleton compact />}>
-                <Results q={q} playing={playing} compact />
-              </Suspense>
+              <Results playing={playing} compact />
             ) : (
               <p className="text-sm text-muted-foreground">
                 上の検索ボックスから、次に観る動画を探せます。
@@ -201,9 +193,7 @@ function Index() {
       ) : (
         <main className="mx-auto max-w-[1700px] px-3 pb-16 pt-2 sm:px-4">
           {q ? (
-            <Suspense fallback={<ResultsSkeleton />}>
-              <Results q={q} playing={undefined} />
-            </Suspense>
+            <Results playing={undefined} />
           ) : (
             <Welcome />
           )}
@@ -235,9 +225,9 @@ function Avatar({ name }: { name: string }) {
   );
 }
 
-function PlayingInfo({ q, id }: { q: string; id: string }) {
-  const { data } = useSuspenseQuery(searchOptions(q));
-  const video = data.items.find((item) => item.id === id);
+function PlayingInfo({ id }: { id: string }) {
+  const data = Route.useLoaderData();
+  const video = data?.items.find((item) => item.id === id);
   if (!video) return null;
   return (
     <>
@@ -254,16 +244,15 @@ function PlayingInfo({ q, id }: { q: string; id: string }) {
 }
 
 function Results({
-  q,
   playing,
   compact = false,
 }: {
-  q: string;
   playing: string | undefined;
   compact?: boolean;
 }) {
-  const { data } = useSuspenseQuery(searchOptions(q));
+  const data = Route.useLoaderData();
 
+  if (!data) return null;
   if (data.error) return <SearchProblem error={data.error} />;
   const items = data.items.filter((item) => item.id !== playing);
   if (items.length === 0) {
@@ -272,17 +261,12 @@ function Results({
 
   if (compact) {
     return (
-      <ul className="grid gap-x-4 gap-y-5 sm:grid-cols-2 lg:grid-cols-1 lg:gap-y-2">
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 lg:gap-2">
         {items.map((video) => (
           <li key={video.id}>
-            <VideoLink video={video} className="group block lg:flex lg:gap-2">
-              <Thumbnail video={video} className="lg:w-42 lg:shrink-0 lg:rounded-lg" />
-              <div className="mt-2.5 flex min-w-0 gap-3 lg:mt-0">
-                <span className="lg:hidden">
-                  <Avatar name={video.channel} />
-                </span>
-                <VideoText video={video} small />
-              </div>
+            <VideoLink video={video} className="group flex gap-2.5">
+              <Thumbnail video={video} className="w-36 shrink-0 rounded-lg sm:w-40" />
+              <VideoText video={video} />
             </VideoLink>
           </li>
         ))}
@@ -291,13 +275,15 @@ function Results({
   }
 
   return (
-    <ul className="grid gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <ul className="grid gap-3 sm:grid-cols-3 sm:gap-x-3 sm:gap-y-6 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
       {items.map((video) => (
         <li key={video.id}>
-          <VideoLink video={video} className="group block">
-            <Thumbnail video={video} />
-            <div className="mt-3 flex gap-3">
-              <Avatar name={video.channel} />
+          <VideoLink video={video} className="group flex gap-2.5 sm:block">
+            <Thumbnail video={video} className="w-36 shrink-0 rounded-lg sm:w-auto sm:rounded-xl" />
+            <div className="flex min-w-0 gap-2.5 sm:mt-2.5">
+              <span className="hidden sm:block">
+                <Avatar name={video.channel} />
+              </span>
               <VideoText video={video} />
             </div>
           </VideoLink>
@@ -323,33 +309,28 @@ function VideoLink({
   );
 }
 
-function Thumbnail({ video, className = "" }: { video: VideoItem; className?: string }) {
+function Thumbnail({ video, className }: { video: VideoItem; className: string }) {
   return (
-    <div className={`overflow-hidden rounded-xl bg-muted ${className}`}>
+    <div className={`relative overflow-hidden bg-muted ${className}`}>
       <img
         src={video.thumbnail}
         alt=""
         loading="lazy"
         className="aspect-video w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
       />
+      <span className="absolute bottom-1 right-1 rounded bg-foreground/80 px-1 text-xs font-medium text-background">
+        {video.seconds > 0 ? formatDuration(video.seconds) : "ライブ"}
+      </span>
     </div>
   );
 }
 
-function VideoText({ video, small = false }: { video: VideoItem; small?: boolean }) {
+function VideoText({ video }: { video: VideoItem }) {
   return (
     <div className="min-w-0">
-      <h3
-        className={`line-clamp-2 font-medium leading-snug ${small ? "text-base lg:text-sm" : "text-base"}`}
-      >
-        {video.title}
-      </h3>
-      <p className={`mt-1 truncate text-muted-foreground ${small ? "text-sm lg:text-xs" : "text-sm"}`}>
-        {video.channel}
-      </p>
-      <p className={`text-muted-foreground ${small ? "text-sm lg:text-xs" : "text-sm"}`}>
-        {relativeTime(video.publishedAt)}
-      </p>
+      <h3 className="line-clamp-2 text-sm font-medium leading-snug">{video.title}</h3>
+      <p className="mt-1 truncate text-xs text-muted-foreground">{video.channel}</p>
+      <p className="text-xs text-muted-foreground">{relativeTime(video.publishedAt)}</p>
     </div>
   );
 }
@@ -382,26 +363,6 @@ function Notice({ title, body, icon }: { title: string; body: string; icon?: "ke
       <Icon className="mx-auto size-7 text-muted-foreground" aria-hidden />
       <h2 className="mt-3 text-lg font-bold">{title}</h2>
       <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{body}</p>
-    </div>
-  );
-}
-
-function ResultsSkeleton({ compact = false }: { compact?: boolean }) {
-  return (
-    <div
-      className={
-        compact
-          ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-1"
-          : "grid gap-x-4 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-      }
-    >
-      {Array.from({ length: 8 }, (_, index) => (
-        <div key={index}>
-          <Skeleton className="aspect-video w-full rounded-xl" />
-          <Skeleton className="mt-3 h-4 w-4/5" />
-          <Skeleton className="mt-2 h-3 w-2/5" />
-        </div>
-      ))}
     </div>
   );
 }
